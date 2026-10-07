@@ -12,82 +12,82 @@ short_description: Vietnamese contract audit with LightRAG + LangGraph
 
 # Viet-Contract Auditor
 
-Viet-Contract Auditor là hệ thống kiểm toán hợp đồng tiếng Việt tự động. Dự án kết hợp **LangGraph** cho pipeline multi-agent, **LightRAG** cho truy xuất pháp lý dạng graph RAG, và storage production gồm **Neo4j + Qdrant + PostgreSQL + MinIO/PyIceberg** để kiểm tra điều khoản, trích dẫn căn cứ pháp lý và sinh báo cáo Markdown.
+Viet-Contract Auditor is an automated auditing system for Vietnamese contracts. It combines **LangGraph** for the multi-agent pipeline, **LightRAG** for graph-RAG legal retrieval, and a production storage stack of **Neo4j + Qdrant + PostgreSQL + MinIO/PyIceberg** to review clauses, cite legal grounds, and generate Markdown reports.
 
-Đầu vào chính là hợp đồng `.docx`, `.txt` hoặc nội dung văn bản; đầu ra là báo cáo kiểm định gồm phát hiện rủi ro, căn cứ pháp lý, mức độ nghiêm trọng và khuyến nghị sửa đổi.
+The main input is a `.docx` or `.txt` contract, or raw contract text; the output is an audit report containing risk findings, legal grounds, severity levels, and recommended amendments.
 
-## Kiến trúc
+## Architecture
 
-![Kiến trúc multi-agent pipeline](Arch-diagramjpg.jpg)
+![Multi-agent pipeline architecture](Arch-diagramjpg.jpg)
 
-### Runtime audit
+### Audit runtime
 
-Pipeline audit chạy trên `AuditState` và được điều phối bởi `src/agents/orchestrator.py`:
+The audit pipeline runs on `AuditState` and is orchestrated by `src/agents/orchestrator.py`:
 
-| Node | Vai trò | Ghi chú |
+| Node | Role | Notes |
 |---|---|---|
-| Router | Phân loại domain hợp đồng và tách điều khoản | LLM + fallback keyword |
-| Preprocessor | Chuẩn hóa alias pháp lý, token hóa, phát hiện cross-reference | `underthesea`, không cần LLM |
-| Retrieval | Truy vấn LightRAG hybrid qua Neo4j, Qdrant, PostgreSQL | Có rerank tùy cấu hình |
-| Context Validator | Chấm coverage, relevance, cross-reference của context | Heuristic |
-| Audit | Phát hiện vi phạm và sinh findings có cấu trúc | LLM |
-| Critic | Kiểm tra hallucination, phủ định, nitpicking | LLM khi cần |
-| Generator | Tổng hợp báo cáo Markdown cuối | LLM + fallback template |
+| Router | Classifies the contract domain and splits clauses | LLM + keyword fallback |
+| Preprocessor | Normalizes legal aliases, tokenizes, detects cross-references | `underthesea`, no LLM required |
+| Retrieval | Runs LightRAG hybrid queries over Neo4j, Qdrant, PostgreSQL | Optional rerank via config |
+| Context Validator | Scores context coverage, relevance, and cross-references | Heuristic |
+| Audit | Detects violations and produces structured findings | LLM |
+| Critic | Checks for hallucination, negation errors, nitpicking | LLM when needed |
+| Generator | Assembles the final Markdown report | LLM + template fallback |
 
-Production runtime không đọc trực tiếp JSON trong `lightrag_index/`; đường serving đúng là qua storage layer và `src/core/lightrag_client.py`.
+The production runtime does not read the JSON files in `lightrag_index/` directly; the correct serving path goes through the storage layer and `src/core/lightrag_client.py`.
 
 ### Data platform
 
-Dự án đang mở rộng từ ETL một lần sang pipeline cập nhật tri thức pháp lý liên tục:
+The project is expanding from a one-off ETL into a continuous legal-knowledge update pipeline:
 
-- `config/legal_sources.yml` là source registry.
-- Crawler lấy dữ liệu từ nguồn chính thức trước, ghi provenance cho từng record.
-- Local lakehouse debug nằm dưới `data/lakehouse/`.
-- Production-local lakehouse dùng PyIceberg với PostgreSQL catalog và MinIO warehouse.
-- KG update dùng manifest idempotent để insert/replace tài liệu vào LightRAG.
-- Rerank benchmark ghi trace tùy chọn để hiệu chỉnh retrieval.
+- `config/legal_sources.yml` is the source registry.
+- The crawler pulls from official sources first and records provenance for every record.
+- The local debug lakehouse lives under `data/lakehouse/`.
+- The production-local lakehouse uses PyIceberg with a PostgreSQL catalog and a MinIO warehouse.
+- KG updates use idempotent manifests to insert/replace documents in LightRAG.
+- The rerank benchmark writes optional traces for retrieval calibration.
 
-## Cấu trúc repo
+## Repository layout
 
 ```text
 src/
   agents/                    LangGraph audit agents
   core/                      LLM config, LightRAG client, rerank, tracing, shared state
   pipeline/                  Source registry, connectors, lakehouse, versioning, KG update
-  ui/                        Streamlit app và components
-  run_audit.py               CLI kiểm toán hợp đồng
-  init_storage.py            Import artifacts từ lightrag_index/ vào storage production
-  check_storage.py           Smoke check Neo4j/Qdrant/PostgreSQL
-  crawl_legal_sources.py     Crawler nguồn pháp luật
-  lakehouse_validate.py      Validate source registry và lakehouse local/Iceberg
+  ui/                        Streamlit app and components
+  run_audit.py               Contract audit CLI
+  init_storage.py            Import lightrag_index/ artifacts into production storage
+  check_storage.py           Neo4j/Qdrant/PostgreSQL smoke check
+  crawl_legal_sources.py     Legal-source crawler
+  lakehouse_validate.py      Validate source registry and local/Iceberg lakehouse
   iceberg_validate.py        Validate PyIceberg SQL catalog + MinIO warehouse
   kg_incremental_update.py   Validate/apply KG update manifests
-  kg_update_scheduler.py     Scheduler cho KG update
-  pipeline_health.py         Health check pipeline tổng hợp
-  e2e_eval.py                Đánh giá end-to-end theo ground truth
-  benchmark_*.py             Rerank benchmark, diagnose, calibration
+  kg_update_scheduler.py     KG update scheduler
+  pipeline_health.py         Aggregated pipeline health check
+  e2e_eval.py                End-to-end evaluation against ground truth
+  benchmark_*.py             Rerank benchmark, diagnosis, calibration
 
 config/
-  legal_sources.yml          Registry nguồn luật và chính sách dữ liệu
+  legal_sources.yml          Legal-source registry and data policy
 
 tests/
-  test_legal_pipeline.py     Unit tests cho crawler, lakehouse, KG update, rerank benchmark
+  test_legal_pipeline.py     Unit tests for crawler, lakehouse, KG update, rerank benchmark
 
-lightrag_index/              Artifacts LightRAG prebuilt cho bootstrap/demo
-result-example/              Hợp đồng mẫu và ground truth
-reports/                     Báo cáo, metrics, benchmark outputs
+lightrag_index/              Prebuilt LightRAG artifacts for bootstrap/demo
+result-example/              Sample contracts and ground truth
+reports/                     Reports, metrics, benchmark outputs
 docker-compose.yml           Neo4j, Qdrant, PostgreSQL, MinIO, Tika, pipeline workers
-Dockerfile                   Container chạy app/demo
+Dockerfile                   Container for the app/demo
 ```
 
-## Yêu cầu
+## Requirements
 
 - Python 3.11
 - `uv`
-- Docker cho production storage stack
-- `OPENAI_API_KEY` hoặc `CEREBRAS_API_KEY`
+- Docker for the production storage stack
+- `OPENAI_API_KEY` or `CEREBRAS_API_KEY`
 
-Tạo `.env` từ `.env.example` và không commit khóa thật:
+Create `.env` from `.env.example` and never commit real keys:
 
 ```bash
 OPENAI_API_KEY=sk-...
@@ -95,120 +95,120 @@ STORAGE_PROFILE=production
 POSTGRES_PORT=5433
 ```
 
-## Chạy nhanh
+## Quick start
 
-### 1. Cài dependencies
+### 1. Install dependencies
 
 ```bash
 uv sync
 ```
 
-### 2. Khởi động storage production
+### 2. Start production storage
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Stack mặc định gồm:
+The default stack includes:
 
-| Service | Port host | Vai trò |
+| Service | Host port | Role |
 |---|---:|---|
 | Neo4j | 7474, 7687 | Knowledge graph |
 | Qdrant | 6333 | Vector store |
 | PostgreSQL/pgvector | 5433 | KV, doc status, SQL catalog |
 | MinIO | 9000, 9001 | Iceberg object warehouse |
 
-### 3. Import index mẫu vào storage
+### 3. Import the sample index into storage
 
 ```bash
 uv run python src/init_storage.py
 uv run python src/check_storage.py
 ```
 
-### 4. Chạy kiểm toán hợp đồng bằng CLI
+### 4. Run a contract audit from the CLI
 
 ```bash
 uv run python src/run_audit.py result-example/HDLD/HDLD_ThucHanh_01.docx --output reports/final_outputs/hdld_report.md
 ```
 
-### 5. Chạy Streamlit UI
+### 5. Run the Streamlit UI
 
 ```bash
 uv run streamlit run src/ui/streamlit_app.py
 ```
 
-Mở `http://localhost:8501`.
+Open `http://localhost:8501`.
 
-Demo profile cho môi trường đơn container:
+Demo profile for a single-container environment:
 
 ```bash
 STORAGE_PROFILE=demo uv run streamlit run src/ui/streamlit_app.py
 ```
 
-## Pipeline dữ liệu pháp luật
+## Legal data pipeline
 
-### Validate registry và lakehouse
+### Validate the registry and lakehouse
 
 ```bash
 uv run python src/lakehouse_validate.py
 uv run python src/pipeline_health.py
 ```
 
-### Validate Iceberg production-local
+### Validate production-local Iceberg
 
 ```bash
 uv run python src/iceberg_validate.py --init-tables --counts
 ```
 
-### Crawl thử không ghi dữ liệu
+### Dry-run crawl (no data written)
 
 ```bash
 uv run python src/crawl_legal_sources.py --since 2026-05-01 --dry-run
 ```
 
-### Ghi lakehouse local và Iceberg
+### Write to the local lakehouse and Iceberg
 
 ```bash
 uv run python src/crawl_legal_sources.py --source-id congbao --since 2026-05-01 --write-lakehouse --iceberg
 ```
 
-### Validate và apply KG manifests
+### Validate and apply KG manifests
 
 ```bash
 uv run python src/kg_incremental_update.py --dry-run
 KG_UPDATE_APPLY=true uv run python src/kg_update_scheduler.py --once
 ```
 
-Profile `pipeline` chạy scheduler tự động:
+The `pipeline` profile runs the schedulers automatically:
 
 ```bash
 docker compose --profile pipeline up -d
 ```
 
-Profile này bật thêm Apache Tika, crawler worker và KG update worker.
+This profile additionally starts Apache Tika, the crawler worker, and the KG update worker.
 
-## Evaluation và benchmark
+## Evaluation and benchmarks
 
-Chạy end-to-end evaluation:
+Run the end-to-end evaluation:
 
 ```bash
 uv run python src/e2e_eval.py --groundtruth "result-example/HDLD/groundtruth_hdld_01_test copy.json"
 ```
 
-Chạy unit tests hiện có:
+Run the existing unit tests:
 
 ```bash
 uv run python -m unittest tests/test_legal_pipeline.py
 ```
 
-Chạy rerank benchmark A/B:
+Run the rerank A/B benchmark:
 
 ```bash
 uv run python src/benchmark_rerank_ab.py --groundtruth "result-example/HDLD/groundtruth_hdld_01_test copy.json"
 ```
 
-Các biến chính cho retrieval/rerank:
+Key retrieval/rerank variables:
 
 ```bash
 LIGHTRAG_RERANK_ENABLED=true
@@ -221,35 +221,35 @@ LIGHTRAG_BENCHMARK_TRACE_ENABLED=false
 
 ## Hugging Face Spaces
 
-Repo vẫn giữ metadata và `Dockerfile` để chạy HF Spaces bằng SDK Docker.
+The repo keeps the metadata header and `Dockerfile` needed to run on HF Spaces with the Docker SDK.
 
 ```bash
 docker build -t viet-auditor-demo .
 docker run -p 7860:7860 -e OPENAI_API_KEY=$OPENAI_API_KEY viet-auditor-demo
 ```
 
-Khi dùng demo profile, cần có artifacts trong `lightrag_index/`.
+The demo profile requires artifacts in `lightrag_index/`.
 
-## Quy tắc dữ liệu
+## Data rules
 
-- Ưu tiên nguồn chính thức Tier 0/Tier 1 cho dữ liệu canonical.
-- Nguồn Tier 2 thương mại chỉ dùng discovery/cross-check, không lưu full text vào lakehouse hoặc KG nếu chưa có license/API cho phép.
-- Mọi record crawled phải có `source_id`, canonical URL, `fetched_at`, checksum, license note và `doc_id` chuẩn hóa.
-- Retrieval corpus và evaluation corpus phải tách biệt.
-- KG update phải idempotent: checksum không đổi thì không tạo update; checksum đổi thì tạo version mới và replace manifest.
-- Không commit raw crawl output, lakehouse data, crawler state hoặc legal artifacts tải về dung lượng lớn.
+- Prefer official Tier 0/Tier 1 sources for canonical data.
+- Tier 2 commercial sources are for discovery/cross-checking only; do not store their full text in the lakehouse or KG unless a license/API explicitly permits it.
+- Every crawled record must carry `source_id`, canonical URL, `fetched_at`, checksum, license note, and a normalized `doc_id`.
+- The retrieval corpus and the evaluation corpus must be kept separate.
+- KG updates must be idempotent: an unchanged checksum creates no update; a changed checksum creates a new version and a replace manifest.
+- Do not commit raw crawl output, lakehouse data, crawler state, or large downloaded legal artifacts.
 
-## Trạng thái hiện tại
+## Current status
 
-| Mảng | Trạng thái |
+| Area | Status |
 |---|---|
-| Audit multi-agent với LangGraph | Hoạt động |
-| LightRAG production storage | Hoạt động qua Neo4j/Qdrant/PostgreSQL |
-| Streamlit UI production/demo | Hoạt động |
-| E2E evaluation | Có CLI và ground truth mẫu |
-| Legal-source crawler | Đã có registry, connectors, dry-run/write-lakehouse |
-| Local + Iceberg lakehouse | Có validation và writer |
-| Incremental KG update | Có manifest, dry-run, apply scheduler |
-| Rerank benchmark | Có A/B, diagnosis, calibration |
+| Multi-agent audit with LangGraph | Working |
+| LightRAG production storage | Working via Neo4j/Qdrant/PostgreSQL |
+| Streamlit UI (production/demo) | Working |
+| E2E evaluation | CLI and sample ground truth available |
+| Legal-source crawler | Registry, connectors, dry-run/write-lakehouse in place |
+| Local + Iceberg lakehouse | Validation and writer in place |
+| Incremental KG update | Manifests, dry-run, apply scheduler in place |
+| Rerank benchmark | A/B, diagnosis, calibration in place |
 
-*CS431 - University of Information Technology (UIT) - HK2 2025-2026*
+*CS431 - University of Information Technology (UIT) - Semester 2, 2025-2026*
