@@ -18,7 +18,7 @@ The main input is a `.docx` or `.txt` contract, or raw contract text; the output
 
 ## Architecture
 
-![Multi-agent pipeline architecture](Arch-diagramjpg.jpg)
+![Multi-agent pipeline architecture](MAS_diagram_Eng_ver.png)
 
 ### Audit runtime
 
